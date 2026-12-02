@@ -41,6 +41,7 @@ async def test_2_plus_3(
             api_key="dummy-key",
             base_url="http://test-app.com/openaiChatCompletions/anthropic",
             http_client=test_http_client,
+            default_headers={"X-DIAL-DEPLOYMENT-ID": "gpt-5.5"},
             max_retries=0,
         ) as client,
     ):
