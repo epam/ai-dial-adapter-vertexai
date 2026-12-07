@@ -47,7 +47,10 @@ from aidial_adapter_vertexai.dial_api.exceptions import (
 )
 from aidial_adapter_vertexai.dial_api.request import ModelParameters
 from aidial_adapter_vertexai.dial_api.token_usage import TokenUsage
-from aidial_adapter_vertexai.upstream_config import parse_upstream_config
+from aidial_adapter_vertexai.upstream_config import (
+    attach_labels,
+    parse_upstream_config,
+)
 from aidial_adapter_vertexai.utils.adapter_deployments import (
     AdapterChatCompletionDeployment,
     resolve_upstream_deployment_id_from_request,
@@ -65,12 +68,21 @@ class VertexAIChatCompletion(ChatCompletion):
         )
 
     async def _get_model(
-        self, request: FromRequestDeploymentMixin
+        self, request: FromRequestDeploymentMixin, *, labeled: bool = False
     ) -> ChatCompletionAdapter:
+        deployment = self._get_deployment(request)
+        upstream_config = parse_upstream_config(request.original_request)
+        # Only the generation is billed, so only it carries the GCP labels
+        if labeled:
+            upstream_config = await attach_labels(
+                upstream_config,
+                request.api_key,
+                deployment.upstream_deployment_id,
+            )
         return await get_chat_completion_model(
             api_key=request.api_key,
-            deployment=self._get_deployment(request),
-            upstream_config=parse_upstream_config(request.original_request),
+            deployment=deployment,
+            upstream_config=upstream_config,
         )
 
     @override
@@ -97,7 +109,7 @@ class VertexAIChatCompletion(ChatCompletion):
         max_prompt_tokens = params.max_prompt_tokens
         params.max_prompt_tokens = None
 
-        model = await self._get_model(request)
+        model = await self._get_model(request, labeled=True)
         tools = ToolsConfig.from_request(request)
         static_tools = StaticToolsConfig.from_request(request)
         prompt = await model.parse_prompt(params, tools, static_tools, request)

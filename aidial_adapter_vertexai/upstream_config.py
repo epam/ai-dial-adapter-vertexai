@@ -31,6 +31,10 @@ from aidial_adapter_vertexai.utils.constants import (
     DEFAULT_PROJECT_ENV_VAR,
     DEFAULT_REGION_ENV_VAR,
 )
+from aidial_adapter_vertexai.utils.gcp_labels import (
+    resolve_labels,
+    to_labels_header,
+)
 from aidial_adapter_vertexai.utils.log_config import app_logger as log
 
 MistralClient: TypeAlias = Mistral | MistralGCP
@@ -40,6 +44,7 @@ AnthropicClient = AsyncAnthropicVertex | AsyncAnthropic | AsyncAnthropicFoundry
 
 class UpstreamConfig(Protocol):
     def get_headers(self) -> dict[str, str]: ...
+    def get_labels(self) -> dict[str, str]: ...
     async def get_genai_client(self) -> GenAIClient: ...
     async def get_anthropic_client(self) -> AnthropicClient: ...
     async def get_mistral_client(self) -> MistralClient: ...
@@ -56,6 +61,17 @@ def parse_upstream_config(request: Request) -> UpstreamConfig:
 
     log.debug("accessing deployment via Google Cloud creds")
     return _CloudUpstreamConfig.from_request(request)
+
+
+async def attach_labels(
+    config: UpstreamConfig, api_key: str | None, model_id: str | None
+) -> UpstreamConfig:
+    # Labels are a Vertex AI feature, so the other upstreams never get them.
+    if not isinstance(config, _CloudUpstreamConfig):
+        return config
+
+    labels = await resolve_labels(api_key, model_id)
+    return config.model_copy(update={"labels": labels}) if labels else config
 
 
 _VERTEX_AI_HEADER_PREFIX = "x-vertex-ai-"
@@ -89,6 +105,9 @@ class _AzureFoundryUpstreamConfig(BaseModel):
     def get_headers(self) -> dict[str, str]:
         return {}
 
+    def get_labels(self) -> dict[str, str]:
+        return {}
+
     async def get_genai_client(self) -> GenAIClient:
         raise NotImplementedError(
             "Azure Foundry doesn't provide Google GenAI client"
@@ -114,6 +133,9 @@ class _ApiKeyUpstreamConfig(BaseModel):
     def get_headers(self) -> dict[str, str]:
         return {}
 
+    def get_labels(self) -> dict[str, str]:
+        return {}
+
     async def get_genai_client(self) -> GenAIClient:
         return GenAIClient(
             api_key=self.api_key,
@@ -137,6 +159,7 @@ class _CloudUpstreamConfig(BaseModel):
     region: str
     project: str
     headers: dict[str, str] = {}
+    labels: dict[str, str] = {}
 
     @classmethod
     def from_request(cls, request: Request) -> UpstreamConfig:
@@ -179,11 +202,20 @@ class _CloudUpstreamConfig(BaseModel):
     def get_headers(self) -> dict[str, str]:
         return self.headers
 
+    def get_labels(self) -> dict[str, str]:
+        return self.labels
+
     async def get_genai_client(self) -> GenAIClient:
         return await get_genai_client(self.project, self.region)
 
     async def get_anthropic_client(self) -> AsyncAnthropicVertex:
-        return await get_anthropic_vertex_client(self.project, self.region)
+        client = await get_anthropic_vertex_client(self.project, self.region)
+        if not self.labels:
+            return client
+        # The copy shares the HTTP client and the credentials of the cached one.
+        return client.with_options(
+            default_headers=to_labels_header(self.labels)
+        )
 
     async def get_mistral_client(self) -> MistralGCP:
         return await get_mistral_gcp_client(self.project, self.region)

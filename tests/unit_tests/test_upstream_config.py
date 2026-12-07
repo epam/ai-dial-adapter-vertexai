@@ -1,25 +1,39 @@
 import asyncio
+import json
 
 import anthropic
 import httpx
 import pytest
+from aidial_sdk.chat_completion.request import ChatCompletionRequest
 from aiohttp import web
-from anthropic import AsyncAnthropic
+from anthropic import AsyncAnthropic, AsyncAnthropicVertex
 from google.genai.client import Client as GenAIClient
 from google.genai.types import HttpOptions
+from google.oauth2.credentials import Credentials
 from httpx_aiohttp import AiohttpTransport
 from mistralai.client import Mistral
 
 import aidial_adapter_vertexai.upstream_config as upstream_config_module
+from aidial_adapter_vertexai.chat.errors import UserError
+from aidial_adapter_vertexai.chat.gemini.adapter import (
+    GeminiGenAIChatCompletionAdapter,
+)
 from aidial_adapter_vertexai.chat.gemini.generation_config import (
     to_genai_http_options,
 )
+from aidial_adapter_vertexai.chat.static_tools import StaticToolsConfig
+from aidial_adapter_vertexai.chat.tools import ToolsConfig
 from aidial_adapter_vertexai.clients import get_httpx_client
+from aidial_adapter_vertexai.deployments import ChatCompletionDeployment
 from aidial_adapter_vertexai.dial_api.exceptions import to_dial_exception
+from aidial_adapter_vertexai.dial_api.request import ModelParameters
 from aidial_adapter_vertexai.upstream_config import (
     _ApiKeyUpstreamConfig,
+    _CloudUpstreamConfig,
+    attach_labels,
     parse_upstream_config,
 )
+from aidial_adapter_vertexai.utils.adapter_deployment import AdapterDeployment
 from aidial_adapter_vertexai.utils.constants import (
     HTTP_MAX_CONNECTIONS,
     HTTP_MAX_KEEPALIVE_CONNECTIONS,
@@ -295,3 +309,157 @@ async def test_vertex_ai_headers_arent_passed_on_to_other_upstreams():
     )
 
     assert config.get_headers() == {}
+
+
+class _BodySpyTransport(httpx.AsyncBaseTransport):
+    def __init__(self, response: dict):
+        self.response = response
+        self.requests: list[httpx.Request] = []
+
+    async def handle_async_request(
+        self, request: httpx.Request
+    ) -> httpx.Response:
+        self.requests.append(request)
+        return httpx.Response(200, json=self.response)
+
+
+def _cloud_config(labels: dict[str, str]) -> _CloudUpstreamConfig:
+    return _CloudUpstreamConfig(region="us-east5", project="p", labels=labels)
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"x-upstream-extra-data": '{"region":"eu","project":"p"}'},
+        {"x-upstream-key": "test-key"},
+        {
+            "x-upstream-key": "test-key",
+            "x-upstream-endpoint": "https://foundry/anthropic/v1/messages",
+        },
+    ],
+    ids=["cloud", "api_key", "azure_foundry"],
+)
+async def test_attach_labels_only_labels_the_cloud_upstream(
+    monkeypatch: pytest.MonkeyPatch, headers: dict[str, str]
+):
+    calls: list[tuple] = []
+
+    async def _resolve_labels(api_key, model_id):
+        calls.append((api_key, model_id))
+        return {"model": model_id}
+
+    monkeypatch.setattr(
+        upstream_config_module, "resolve_labels", _resolve_labels
+    )
+    config = parse_upstream_config(_RequestStub(headers=headers))  # type: ignore[arg-type]
+
+    labeled = await attach_labels(config, "dial-key", "claude")
+
+    if isinstance(config, _CloudUpstreamConfig):
+        assert calls == [("dial-key", "claude")]
+        assert labeled.get_labels() == {"model": "claude"}
+        assert config.get_labels() == {}
+    else:
+        assert calls == []
+        assert labeled is config
+        assert labeled.get_labels() == {}
+
+
+async def test_gemini_sends_the_labels_in_the_generation_body(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    transport = _BodySpyTransport({"candidates": [], "totalTokens": 1})
+
+    async def _get_genai_client(project: str, location: str) -> GenAIClient:
+        return GenAIClient(
+            vertexai=True,
+            project=project,
+            location=location,
+            credentials=Credentials(token="test-token"),  # noqa: S106
+            http_options=HttpOptions(
+                httpx_async_client=httpx.AsyncClient(transport=transport)
+            ),
+        )
+
+    monkeypatch.setattr(
+        upstream_config_module, "get_genai_client", _get_genai_client
+    )
+    adapter = await GeminiGenAIChatCompletionAdapter.create(
+        None,
+        AdapterDeployment(
+            upstream_deployment_id="gemini-2.5-flash",
+            reference_deployment_id=ChatCompletionDeployment.GEMINI_2_5_FLASH,
+        ),
+        _cloud_config({"project": "blabla"}),
+    )
+    request = ChatCompletionRequest(
+        messages=[{"role": "user", "content": "hello"}]  # type: ignore
+    )
+    prompt = await adapter.parse_prompt(
+        ModelParameters.create(request),
+        ToolsConfig.from_request(request),
+        StaticToolsConfig.from_request(request),
+        request,
+    )
+    assert not isinstance(prompt, UserError)
+
+    async for _ in adapter.send_message_async(ModelParameters(), prompt):
+        pass
+    await adapter.count_prompt_tokens(prompt)
+
+    generate, count_tokens = (
+        json.loads(request.content) for request in transport.requests
+    )
+    assert generate["labels"] == {"project": "blabla"}
+    # countTokens isn't billed, nor documented to accept labels
+    assert "labels" not in count_tokens
+
+
+@pytest.mark.parametrize(
+    ("labels", "header"),
+    [
+        ({}, None),
+        ({"project": "blabla"}, "eyJwcm9qZWN0IjogImJsYWJsYSJ9"),
+    ],
+)
+async def test_claude_sends_the_labels_header(
+    monkeypatch: pytest.MonkeyPatch, labels: dict[str, str], header: str | None
+):
+    transport = _BodySpyTransport(
+        {
+            "id": "msg",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-haiku-4-5",
+            "content": [],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
+        }
+    )
+    cached = AsyncAnthropicVertex(
+        project_id="p",
+        region="us-east5",
+        access_token="test-token",  # noqa: S106
+        http_client=httpx.AsyncClient(transport=transport),
+    )
+
+    async def _get_anthropic_vertex_client(project: str, region: str):
+        return cached
+
+    monkeypatch.setattr(
+        upstream_config_module,
+        "get_anthropic_vertex_client",
+        _get_anthropic_vertex_client,
+    )
+
+    client = await _cloud_config(labels).get_anthropic_client()
+    await client.messages.create(
+        model="claude-haiku-4-5",
+        max_tokens=1,
+        messages=[{"role": "user", "content": "hello"}],
+    )
+
+    [request] = transport.requests
+    assert request.headers.get("x-vertex-ai-labels") == header
+    # The cached client is shared by the requests of all the users
+    assert "X-Vertex-AI-Labels" not in cached.default_headers
