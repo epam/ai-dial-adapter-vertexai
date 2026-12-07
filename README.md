@@ -31,6 +31,9 @@
       - [Gemini Embedding 2](#gemini-embedding-2)
   - [Environment variables](#environment-variables)
     - [Keep-alive timeout](#keep-alive-timeout)
+    - [GCP labels](#gcp-labels)
+      - [The VertexAI source](#the-vertexai-source)
+      - [The DIAL UserInfo source](#the-dial-userinfo-source)
     - [Logging](#logging)
     - [Default `max_tokens` for Claude models](#default-max_tokens-for-claude-models)
   - [Compatibility mode](#compatibility-mode)
@@ -41,7 +44,6 @@
     - [Multi-region endpoints](#multi-region-endpoints)
   - [Prompt caching](#prompt-caching)
     - [Implicit caching](#implicit-caching)
-  - [GCP labels](#gcp-labels)
   - [Authentication](#authentication)
     - [GCP Vertex AI](#gcp-vertex-ai)
       - [Workload Identity Federation on AWS container runtimes](#workload-identity-federation-on-aws-container-runtimes)
@@ -736,6 +738,53 @@ The default of 70 already covers an unmodified DIAL Core, so change it only if y
 
 Note that uvicorn's own default of 5 seconds is **not** safe here. The adapter would close idle connections long before Core expires them; Core would eventually hand a request to a connection the adapter had already closed; and that request — written into a half-closed socket and never read — would fail with `Connection was closed`. The 10 second margin keeps Core the side that always closes first, which removes the race.
 
+### GCP labels
+
+`GCP_LABELS` declares the [custom metadata labels](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls) to pass on with the requests to Vertex AI. Setting it enables the feature; unsetting it disables it.
+
+```ini
+GCP_LABELS={"application":"VertexAI.modelId","project":"UserInfo.project","employee":"UserInfo.userClaims.email"}
+```
+
+The variable is a JSON dictionary of `<label key>: <value source>` entries. The **key** is the name the label is passed to GCP under. The **value source** names where the value comes from:
+
+|Value source|Provides|
+|---|---|
+|`VertexAI.modelId`|The requested model|
+|`UserInfo.<path>`|A field of the DIAL `GET /v1/user/info` response|
+
+Entries whose value source is unknown (`Nope.project`, `VertexAI.region`, or an unprefixed `project`) are skipped with a warning.
+
+The labels apply to the chat completion requests to the Gemini, Veo, Claude and Mistral models, and to the [Anthropic API passthrough](#anthropic-api-passthrough). They aren't supported for the Imagen and embedding models.
+
+The labels are only applied when the model is accessed via Google Cloud credentials. They are ignored for the Platform API key and Azure Foundry upstreams.
+
+Failing to retrieve a label never fails the request: the failure is logged as a warning and the label is ignored, while the remaining labels are still passed.
+
+The adapter fits the labels to the GCP [constraints for labels](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls), logging every adjustment it makes.
+
+#### The VertexAI source
+
+`VertexAI.modelId` holds the deployment id the request was addressed to, as it appears in the request path. For a deployment mapped to a compatible model id, this is the requested id, not the model it was mapped to.
+
+For the Anthropic API passthrough, it's the `model` field of the request body.
+
+#### The DIAL UserInfo source
+
+The `UserInfo.<path>` value source takes the value at `<path>` from the JSON response to the DIAL `GET /v1/user/info` [request](https://dialx.ai/dial_api#operation/getUserInfo) for the user making the request. It requires the `DIAL_URL` variable to be set.
+
+`<path>` is a dot-separated path into that JSON response, which has the following fields:
+
+|Field|Type|Description|
+|---|---|---|
+|`roles`|array of strings|User roles, addressable by list index, e.g. `UserInfo.roles.0`|
+|`project`|string or null|User project|
+|`userClaims`|object or null|User claims, addressable by nested paths, e.g. `UserInfo.userClaims.email`|
+
+Paths use object keys and integer list indices, for example `UserInfo.userClaims.access.0`. Unresolvable paths are skipped with a warning.
+
+String values are used as-is. All other values are JSON-serialized, e.g. numbers, booleans, `null`, objects and arrays.
+
 ### Logging
 
 Logging is provided by the DIAL SDK. The `LOG_LEVEL` variable sets the severity threshold for the adapter's logs (`INFO` by default; use `DEBUG` for development).
@@ -973,90 +1022,6 @@ The request headers prefixed with `X-Vertex-AI-` are passed on to Vertex AI as i
 |`X-Vertex-AI-LLM-Shared-Request-Type`|`priority` to use the priority pay-as-you-go quota|
 
 The headers are only sent when the model is accessed via Google Cloud credentials: the other upstreams (Platform API key, Azure Foundry) never receive them.
-
-## GCP labels
-
-`GCP_LABELS` declares the [custom metadata labels](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls) to pass on with the requests to Vertex AI. The labels reach the Cloud Billing export to BigQuery, which lets you attribute the Vertex AI costs to DIAL projects, users and models. Setting the variable enables the feature; unsetting it disables it.
-
-```ini
-GCP_LABELS={"project":"UserInfo.project","user":"UserInfo.userClaims.email","model":"VertexAI.modelId"}
-```
-
-The variable is a JSON dictionary of `<label key>: <value source>` entries. The **key** is the name the label is passed to GCP under. The **value source** names where the value comes from:
-
-|Value source|Provides|
-|---|---|
-|`VertexAI.modelId`|The requested model|
-|`UserInfo.<path>`|A field of the DIAL `GET /v1/user/info` response|
-
-Entries whose value source is unknown (`Nope.project`, `Bedrock.modelId`, or an unprefixed `project`) are skipped with a warning.
-
-The labels are passed on with the requests generating content, the only requests that are billed:
-
-|Model|Endpoint|How the labels are sent|
-|---|---|---|
-|Gemini|Chat completions|`labels` field of the request body|
-|Veo|Chat completions|`labels` field of the request body|
-|Claude|Chat completions, [Anthropic API passthrough](#anthropic-api-passthrough)|`X-Vertex-AI-Labels` header, base64-encoded JSON|
-|Mistral|Chat completions|`X-Vertex-AI-Labels` header, base64-encoded JSON|
-
-Imagen and embedding models never receive the labels, since GCP doesn't document labels for them, and it rejects requests that carry labels to the models that don't support them. The tokenization, prompt truncation and configuration endpoints don't send the labels either.
-
-The labels are only sent when the model is accessed via Google Cloud credentials: the other upstreams (Platform API key, Azure Foundry) never receive them.
-
-Failing to retrieve a label never fails the request: the failure is logged as a warning and the label is ignored, while the remaining labels are still passed.
-
-> [!IMPORTANT]
-> Mind the following GCP restrictions when choosing the labels:
->
-> - The labels reach Cloud Billing only for the pay-as-you-go requests. The [provisioned throughput](https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/priority-paygo) requests silently ignore them.
-> - Each label key may take up to 1000 unique values over the lifetime of the billing account. Beyond that, GCP may drop the key without notice — keep it in mind for a per-user label in a large DIAL installation.
-> - GCP advises against putting sensitive information, including personally identifiable information such as emails, in labels.
-
-### Label constraints
-
-The adapter fits the labels to the [GCP constraints](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls), logging every adjustment it makes:
-
-- Keys and values are lowercased, `@` is replaced with `_at_` and every other character besides letters, digits, `_` and `-` with `_`, e.g. `Alex.Chernyshov@test.com` becomes `alex_chernyshov_at_test_com`.
-- Keys and values are truncated to 63 characters.
-- A label whose key doesn't start with a letter is dropped.
-- A key colliding with an earlier one after the adjustments is postfixed with `_1`, `_2`, etc.
-- Up to 32 labels are passed, the limit of the partner models. The `VertexAI.modelId` labels go first.
-
-### The DIAL UserInfo source
-
-The `UserInfo.<path>` value source takes the value at `<path>` from the JSON response to the DIAL `GET /v1/user/info` [request](https://dialx.ai/dial_api#operation/getUserInfo), made with the API key of the request. It requires the `DIAL_URL` variable to be set.
-
-`<path>` is a dot-separated path into that JSON response, which has the following fields:
-
-|Field|Type|Description|
-|---|---|---|
-|`roles`|array of strings|User roles, addressable by list index, e.g. `UserInfo.roles.0`|
-|`project`|string or null|User project|
-|`userClaims`|object or null|User claims, addressable by nested paths, e.g. `UserInfo.userClaims.email`|
-
-Paths use object keys and integer list indices, for example `UserInfo.userClaims.access.0`. Unresolvable paths are skipped with a warning.
-
-String values are used as-is. All other values are JSON-serialized before the adjustments above, e.g. numbers, booleans, `null`, objects and arrays.
-
-### Querying the costs
-
-With the detailed usage cost export to BigQuery enabled, the costs can be grouped by the labels (see more [query examples](https://docs.cloud.google.com/billing/docs/how-to/bq-examples)), e.g.:
-
-```sql
-SELECT
-  (SELECT value FROM UNNEST(labels) WHERE key = 'project') AS project,
-  (SELECT value FROM UNNEST(labels) WHERE key = 'user') AS user,
-  (SELECT value FROM UNNEST(labels) WHERE key = 'model') AS model,
-  SUM(cost) + SUM(IFNULL((SELECT SUM(c.amount) FROM UNNEST(credits) c), 0)) AS net_cost
-FROM `billing_dataset.gcp_billing_export_resource_v1_XXXXXX`
-WHERE usage_start_time >= TIMESTAMP('2026-10-01')
-  AND EXISTS (SELECT 1 FROM UNNEST(labels) WHERE key = 'project')
-GROUP BY project, user, model
-ORDER BY net_cost DESC
-```
-
-The query filters on the label presence rather than on the service, because the partner model charges may appear under a service other than Vertex AI.
 
 ## Authentication
 
