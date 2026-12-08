@@ -219,7 +219,7 @@ def test_labels_parse(caplog):
 
     labels = Labels.parse(
         {
-            "model": "VertexAI.modelId",
+            "model": "Vertex.modelId",
             "project": "UserInfo.project",
             "user": "UserInfo.userClaims.email",
             "unknown": "Bedrock.modelId",
@@ -240,7 +240,7 @@ def test_labels_parse(caplog):
 
 
 def test_labels_without_user_info_sources():
-    assert not Labels.parse({"model": "VertexAI.modelId"}).wants_user_info
+    assert not Labels.parse({"model": "Vertex.modelId"}).wants_user_info
 
 
 def test_to_labels(user_info: UserInfo):
@@ -248,8 +248,8 @@ def test_to_labels(user_info: UserInfo):
         {
             "project": "UserInfo.project",
             "user": "UserInfo.userClaims.email",
-            "model": "VertexAI.modelId",
-            "model_copy": "VertexAI.modelId",
+            "model": "Vertex.modelId",
+            "model_copy": "Vertex.modelId",
         }
     )
 
@@ -267,7 +267,7 @@ def test_to_labels(user_info: UserInfo):
 def test_to_labels_without_a_model_id(caplog, user_info: UserInfo):
     caplog.set_level(logging.WARNING, logger="app")
     labels = Labels.parse(
-        {"model": "VertexAI.modelId", "project": "UserInfo.project"}
+        {"model": "Vertex.modelId", "project": "UserInfo.project"}
     )
 
     assert labels.to_labels(None, user_info) == {"project": "blabla"}
@@ -279,7 +279,7 @@ def test_to_labels_without_a_model_id(caplog, user_info: UserInfo):
 
 def test_to_labels_without_user_info():
     labels = Labels.parse(
-        {"model": "VertexAI.modelId", "project": "UserInfo.project"}
+        {"model": "Vertex.modelId", "project": "UserInfo.project"}
     )
 
     assert labels.to_labels("claude", None) == {"model": "claude"}
@@ -300,7 +300,7 @@ async def test_resolve_labels_returns_labels(
         {
             "project": "UserInfo.project",
             "user": "UserInfo.userClaims.email",
-            "model": "VertexAI.modelId",
+            "model": "Vertex.modelId",
         },
     )
     pool = _patch_dial(monkeypatch, _FakeDialClient(user_info=user_info))
@@ -316,7 +316,7 @@ async def test_resolve_labels_returns_labels(
 async def test_resolve_labels_skips_user_info_when_not_configured(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    monkeypatch.setattr(gcp_labels, "GCP_LABELS", {"model": "VertexAI.modelId"})
+    monkeypatch.setattr(gcp_labels, "GCP_LABELS", {"model": "Vertex.modelId"})
     pool = _patch_dial(monkeypatch, _FakeDialClient(error=AssertionError()))
 
     assert await gcp_labels.resolve_labels("key", "claude") == {
@@ -352,7 +352,7 @@ async def test_resolve_labels_keeps_other_sources_without_user_info(
     monkeypatch.setattr(
         gcp_labels,
         "GCP_LABELS",
-        {"model": "VertexAI.modelId", "project": "UserInfo.project"},
+        {"model": "Vertex.modelId", "project": "UserInfo.project"},
     )
     _patch_dial(monkeypatch, client, dial_url)
 

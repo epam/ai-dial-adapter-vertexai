@@ -14,7 +14,7 @@ from aidial_adapter_vertexai.utils.log_config import app_logger as log
 
 # The labels to pass, as a JSON object mapping the GCP label key to the value
 # source to take it from, e.g.
-# {"model": "VertexAI.modelId", "project": "UserInfo.project"}.
+# {"model": "Vertex.modelId", "project": "UserInfo.project"}.
 # Setting it enables the feature.
 GCP_LABELS = get_str_dict("GCP_LABELS")
 
@@ -194,7 +194,7 @@ class Labels:
     vertex_ai_model_id: list[str]
     user_info_paths: list[tuple[str, str]]
 
-    _VERTEX_AI_MODEL_ID: ClassVar[str] = "VertexAI.modelId"
+    _VERTEX_AI_MODEL_ID: ClassVar[str] = "Vertex.modelId"
     _USER_INFO_PREFIX: ClassVar[str] = "UserInfo."
 
     @classmethod
