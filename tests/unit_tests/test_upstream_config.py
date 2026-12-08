@@ -390,7 +390,7 @@ async def test_gemini_sends_the_labels_in_the_generation_body(
             upstream_deployment_id="gemini-2.5-flash",
             reference_deployment_id=ChatCompletionDeployment.GEMINI_2_5_FLASH,
         ),
-        _cloud_config({"project": "blabla"}),
+        _cloud_config({"project": "acme"}),
     )
     request = ChatCompletionRequest(
         messages=[{"role": "user", "content": "hello"}]  # type: ignore
@@ -410,7 +410,7 @@ async def test_gemini_sends_the_labels_in_the_generation_body(
     generate, count_tokens = (
         json.loads(request.content) for request in transport.requests
     )
-    assert generate["labels"] == {"project": "blabla"}
+    assert generate["labels"] == {"project": "acme"}
     # countTokens isn't billed, nor documented to accept labels
     assert "labels" not in count_tokens
 
@@ -419,7 +419,7 @@ async def test_gemini_sends_the_labels_in_the_generation_body(
     ("labels", "header"),
     [
         ({}, None),
-        ({"project": "blabla"}, "eyJwcm9qZWN0IjogImJsYWJsYSJ9"),
+        ({"project": "acme"}, "eyJwcm9qZWN0IjogImFjbWUifQ=="),
     ],
 )
 async def test_claude_sends_the_labels_header(

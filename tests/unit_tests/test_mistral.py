@@ -440,8 +440,8 @@ async def test_chat_non_stream_emits_content_tool_calls_finish_reason_and_usage(
     [
         ({}, None),
         (
-            {"project": "blabla"},
-            {"X-Vertex-AI-Labels": "eyJwcm9qZWN0IjogImJsYWJsYSJ9"},
+            {"project": "acme"},
+            {"X-Vertex-AI-Labels": "eyJwcm9qZWN0IjogImFjbWUifQ=="},
         ),
     ],
 )

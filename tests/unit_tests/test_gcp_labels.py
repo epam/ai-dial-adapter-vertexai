@@ -27,9 +27,9 @@ def _label(key: str, value: str = "v", source: str = "src") -> _Label:
 def user_info() -> UserInfo:
     return UserInfo(
         roles=["admin", "writer"],
-        project="Blabla",
+        project="Acme",
         userClaims={
-            "email": "AlexChernyshov@test.com",
+            "email": "JaneDoe@example.com",
             "id": 15,
             "access": ["read", "write"],
         },
@@ -88,7 +88,7 @@ def _patch_dial(
         (None, {}),
         ([], {}),
         ([""], {}),
-        (["project"], {"project": "Blabla"}),
+        (["project"], {"project": "Acme"}),
         (["roles.1"], {"roles.1": "writer"}),
         (["roles"], {"roles": '["admin", "writer"]'}),
         (["userClaims.id"], {"userClaims.id": "15"}),
@@ -135,7 +135,7 @@ def test_resolve_paths_serializes_unset_project_as_null():
     [
         ("best-model", "best-model"),
         ("Best_Model", "best_model"),
-        ("alexchernyshov@test.com", "alexchernyshov_at_test_com"),
+        ("janedoe@example.com", "janedoe_at_example_com"),
         ("gemini-2.5-flash", "gemini-2_5-flash"),
         ('["a", "b"]', "__a____b__"),
         ("Ünïcödé", "ünïcödé"),
@@ -259,8 +259,8 @@ def test_to_labels(user_info: UserInfo):
     assert list(ret.items()) == [
         ("model", "gemini-2_5-flash"),
         ("model_copy", "gemini-2_5-flash"),
-        ("project", "blabla"),
-        ("user", "alexchernyshov_at_test_com"),
+        ("project", "acme"),
+        ("user", "janedoe_at_example_com"),
     ]
 
 
@@ -270,7 +270,7 @@ def test_to_labels_without_a_model_id(caplog, user_info: UserInfo):
         {"model": "Vertex.modelId", "project": "UserInfo.project"}
     )
 
-    assert labels.to_labels(None, user_info) == {"project": "blabla"}
+    assert labels.to_labels(None, user_info) == {"project": "acme"}
     assert any(
         "the request carries no model id" in message
         for message in caplog.messages
@@ -307,8 +307,8 @@ async def test_resolve_labels_returns_labels(
 
     assert await gcp_labels.resolve_labels("key", "claude-haiku-4-5") == {
         "model": "claude-haiku-4-5",
-        "project": "blabla",
-        "user": "alexchernyshov_at_test_com",
+        "project": "acme",
+        "user": "janedoe_at_example_com",
     }
     assert pool.calls == [{"base_url": "http://dial", "api_key": "key"}]
 
@@ -363,7 +363,7 @@ async def test_resolve_labels_keeps_other_sources_without_user_info(
 
 
 def test_to_labels_header():
-    labels = {"project": "blabla", "user": "alexchernyshov_at_test_com"}
+    labels = {"project": "acme", "user": "janedoe_at_example_com"}
 
     header = to_labels_header(labels)
 
