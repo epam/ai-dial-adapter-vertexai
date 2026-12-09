@@ -32,6 +32,7 @@ from aidial_adapter_vertexai.upstream_config import (
     UpstreamConfig,
 )
 from aidial_adapter_vertexai.utils.adapter_deployments import AdapterDeployment
+from aidial_adapter_vertexai.utils.gcp_labels import to_labels_header
 from aidial_adapter_vertexai.utils.json import json_dumps_short
 from aidial_adapter_vertexai.utils.log_config import vertex_ai_logger as log
 from aidial_adapter_vertexai.utils.timer import Timer
@@ -57,6 +58,7 @@ class MistralChatCompletionAdapter(ChatCompletionAdapter[MistralPrompt]):
     file_storage: FileStorage | None
     deployment: AdapterDeployment[MistralDeployment]
     client: MistralClient
+    labels: dict[str, str]
 
     @classmethod
     async def create(
@@ -64,10 +66,14 @@ class MistralChatCompletionAdapter(ChatCompletionAdapter[MistralPrompt]):
         file_storage: FileStorage | None,
         deployment: AdapterDeployment[MistralDeployment],
         config: UpstreamConfig,
+        labels: dict[str, str],
     ) -> "MistralChatCompletionAdapter":
         client = await config.get_mistral_client()
         return cls(
-            file_storage=file_storage, deployment=deployment, client=client
+            file_storage=file_storage,
+            deployment=deployment,
+            client=client,
+            labels=labels,
         )
 
     @property
@@ -118,6 +124,7 @@ class MistralChatCompletionAdapter(ChatCompletionAdapter[MistralPrompt]):
         response = await self.client.chat.complete_async(
             model=self.model_id,
             messages=prompt.messages_unwrap,
+            http_headers=to_labels_header(self.labels),
             **_to_request_params(params, prompt),
         )
         if log.isEnabledFor(DEBUG):
@@ -161,6 +168,7 @@ class MistralChatCompletionAdapter(ChatCompletionAdapter[MistralPrompt]):
         stream = await self.client.chat.stream_async(
             model=self.model_id,
             messages=prompt.messages_unwrap,
+            http_headers=to_labels_header(self.labels),
             **_to_request_params(params, prompt),
         )
         async with stream as events:

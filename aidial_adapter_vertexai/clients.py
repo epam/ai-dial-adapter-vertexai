@@ -2,6 +2,7 @@ import os
 
 import anthropic
 import httpx
+from aidial_client import AsyncDialClientPool
 from anthropic import AsyncAnthropicFoundry, AsyncAnthropicVertex
 from google.genai.client import Client as GenAIClient
 from google.genai.types import HttpOptions, HttpRetryOptions
@@ -136,6 +137,15 @@ async def get_mistral_gcp_client(project_id: str, region: str) -> MistralGCP:
         region=region,
         async_client=await get_httpx_client(),
     )
+
+
+async def _close_dial_client_pool(pool: AsyncDialClientPool) -> None:
+    await pool.aclose()
+
+
+@cache(_close_dial_client_pool)
+async def get_dial_client_pool() -> AsyncDialClientPool:
+    return AsyncDialClientPool()
 
 
 def _get_http_limits() -> httpx.Limits:

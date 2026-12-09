@@ -40,6 +40,7 @@ AnthropicClient = AsyncAnthropicVertex | AsyncAnthropic | AsyncAnthropicFoundry
 
 class UpstreamConfig(Protocol):
     def get_headers(self) -> dict[str, str]: ...
+    def supports_labels(self) -> bool: ...
     async def get_genai_client(self) -> GenAIClient: ...
     async def get_anthropic_client(self) -> AnthropicClient: ...
     async def get_mistral_client(self) -> MistralClient: ...
@@ -89,6 +90,10 @@ class _AzureFoundryUpstreamConfig(BaseModel):
     def get_headers(self) -> dict[str, str]:
         return {}
 
+    # Labels are a Vertex AI feature
+    def supports_labels(self) -> bool:
+        return False
+
     async def get_genai_client(self) -> GenAIClient:
         raise NotImplementedError(
             "Azure Foundry doesn't provide Google GenAI client"
@@ -113,6 +118,10 @@ class _ApiKeyUpstreamConfig(BaseModel):
 
     def get_headers(self) -> dict[str, str]:
         return {}
+
+    # Labels are a Vertex AI feature
+    def supports_labels(self) -> bool:
+        return False
 
     async def get_genai_client(self) -> GenAIClient:
         return GenAIClient(
@@ -178,6 +187,9 @@ class _CloudUpstreamConfig(BaseModel):
 
     def get_headers(self) -> dict[str, str]:
         return self.headers
+
+    def supports_labels(self) -> bool:
+        return True
 
     async def get_genai_client(self) -> GenAIClient:
         return await get_genai_client(self.project, self.region)
