@@ -2,10 +2,13 @@ from fastapi import Request
 
 from aidial_adapter_vertexai.upstream_config import (
     AnthropicClient,
-    attach_labels,
     parse_upstream_config,
 )
-from aidial_adapter_vertexai.utils.gcp_labels import GCP_LABELS
+from aidial_adapter_vertexai.utils.gcp_labels import (
+    GCP_LABELS,
+    resolve_labels,
+    to_labels_header,
+)
 from aidial_adapter_vertexai.utils.log_config import app_logger as log
 
 _API_KEY_HEADER_NAME = "Api-Key"
@@ -27,10 +30,14 @@ async def _get_model(request: Request) -> str | None:
 
 async def get_anthropic_client(request: Request) -> AnthropicClient:
     upstream_config = parse_upstream_config(request)
-    if GCP_LABELS:
-        upstream_config = await attach_labels(
-            upstream_config,
-            request.headers.get(_API_KEY_HEADER_NAME),
-            await _get_model(request),
-        )
-    return await upstream_config.get_anthropic_client()
+    client = await upstream_config.get_anthropic_client()
+    if not (GCP_LABELS and upstream_config.supports_labels()):
+        return client
+
+    labels = await resolve_labels(
+        request.headers.get(_API_KEY_HEADER_NAME), await _get_model(request)
+    )
+
+    if headers := to_labels_header(labels):
+        client = client.with_options(default_headers=headers)
+    return client

@@ -217,10 +217,10 @@ class GeminiGenAIChatCompletionAdapter(
         file_storage: FileStorage | None,
         deployment: AdapterDeployment[GeminiDeployment],
         config: UpstreamConfig,
+        labels: dict[str, str],
     ) -> "GeminiGenAIChatCompletionAdapter":
         client = await config.get_genai_client()
         headers = config.get_headers()
-        labels = config.get_labels()
         return cls(file_storage, deployment, client, headers, labels)
 
     @property

@@ -301,14 +301,14 @@ async def resolve_labels(
     return labels.to_labels(vertex_ai_model_id, user_info)
 
 
-def to_labels_header(labels: dict[str, str]) -> dict[str, str]:
+def to_labels_header(labels: dict[str, str]) -> dict[str, str] | None:
     """
     Encodes the labels the way the partner models expect them:
     a base64-encoded JSON object.
     """
 
     if not labels:
-        return {}
+        return None
 
     encoded = base64.b64encode(json.dumps(labels).encode()).decode()
     return {LABELS_HEADER_NAME: encoded}

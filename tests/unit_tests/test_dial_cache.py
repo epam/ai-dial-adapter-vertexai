@@ -58,7 +58,11 @@ class _MockChatCompletionAdapter(ChatCompletionAdapter[_MockPrompt]):
 @pytest.fixture(autouse=True)
 def mock_adapter():
     async def _mock_adapter(
-        *, api_key, upstream_config, deployment: AdapterChatCompletionDeployment
+        *,
+        api_key,
+        upstream_config,
+        deployment: AdapterChatCompletionDeployment,
+        labels,
     ):
         return _MockChatCompletionAdapter(deployment=deployment)
 

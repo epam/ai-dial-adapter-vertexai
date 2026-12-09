@@ -66,13 +66,14 @@ class MistralChatCompletionAdapter(ChatCompletionAdapter[MistralPrompt]):
         file_storage: FileStorage | None,
         deployment: AdapterDeployment[MistralDeployment],
         config: UpstreamConfig,
+        labels: dict[str, str],
     ) -> "MistralChatCompletionAdapter":
         client = await config.get_mistral_client()
         return cls(
             file_storage=file_storage,
             deployment=deployment,
             client=client,
-            labels=config.get_labels(),
+            labels=labels,
         )
 
     @property
@@ -123,7 +124,7 @@ class MistralChatCompletionAdapter(ChatCompletionAdapter[MistralPrompt]):
         response = await self.client.chat.complete_async(
             model=self.model_id,
             messages=prompt.messages_unwrap,
-            http_headers=to_labels_header(self.labels) or None,
+            http_headers=to_labels_header(self.labels),
             **_to_request_params(params, prompt),
         )
         if log.isEnabledFor(DEBUG):
@@ -167,7 +168,7 @@ class MistralChatCompletionAdapter(ChatCompletionAdapter[MistralPrompt]):
         stream = await self.client.chat.stream_async(
             model=self.model_id,
             messages=prompt.messages_unwrap,
-            http_headers=to_labels_header(self.labels) or None,
+            http_headers=to_labels_header(self.labels),
             **_to_request_params(params, prompt),
         )
         async with stream as events:

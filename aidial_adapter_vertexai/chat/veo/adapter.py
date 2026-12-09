@@ -187,9 +187,10 @@ class VeoChatCompletionAdapter(ChatCompletionAdapter[VeoPrompt]):
         file_storage: FileStorage | None,
         deployment: AdapterDeployment[VeoDeployment],
         config: UpstreamConfig,
+        labels: dict[str, str],
     ) -> "VeoChatCompletionAdapter":
         client = await config.get_genai_client()
-        return cls(file_storage, client, deployment, config.get_labels())
+        return cls(file_storage, client, deployment, labels)
 
 
 def _prepare_generation_config(

@@ -367,12 +367,13 @@ def test_to_labels_header():
 
     header = to_labels_header(labels)
 
+    assert header is not None
     assert list(header) == ["X-Vertex-AI-Labels"]
     assert json.loads(base64.b64decode(header["X-Vertex-AI-Labels"])) == labels
 
 
 def test_to_labels_header_without_labels():
-    assert to_labels_header({}) == {}
+    assert to_labels_header({}) is None
 
 
 @pytest.mark.parametrize(
