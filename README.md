@@ -31,6 +31,9 @@
       - [Gemini Embedding 2](#gemini-embedding-2)
   - [Environment variables](#environment-variables)
     - [Keep-alive timeout](#keep-alive-timeout)
+    - [GCP labels](#gcp-labels)
+      - [The Vertex source](#the-vertex-source)
+      - [The DIAL UserInfo source](#the-dial-userinfo-source)
     - [Logging](#logging)
     - [Default `max_tokens` for Claude models](#default-max_tokens-for-claude-models)
   - [Compatibility mode](#compatibility-mode)
@@ -707,7 +710,8 @@ Copy `.env.example` to `.env` and customize it for your environment:
 |LOG_LEVEL|INFO|Application log level. Use DEBUG for dev purposes and INFO in prod|
 |WEB_CONCURRENCY|1|Number of workers for the server|
 |TIMEOUT_KEEP_ALIVE|70|How long in seconds the server keeps an idle HTTP keep-alive connection open before closing it. Must be greater than the caller's pooled-connection timeout — see [Keep-alive timeout](#keep-alive-timeout)|
-|DIAL_URL||URL of the core DIAL server. Optional. Used to access images stored in the DIAL File storage. The same URL is called back by the [Anthropic Messages to Chat Completions translator](#anthropic-messages-to-chat-completions-translator), which is unavailable when the variable is unset.|
+|DIAL_URL||URL of the core DIAL server. Optional. Used to access images stored in the DIAL File storage. The same URL is called back by the [Anthropic Messages to Chat Completions translator](#anthropic-messages-to-chat-completions-translator), which is unavailable when the variable is unset. Also used to fetch the DIAL user info for the [GCP labels](#gcp-labels).|
+|GCP_LABELS||A JSON dictionary of the [GCP labels](#gcp-labels) to pass on with the requests to Vertex AI, mapping the label key to the value source to take it from, e.g. `{"model":"Vertex.modelId","project":"UserInfo.project"}`. Unset to disable.|
 |DIAL_API_VERSION|2025-01-01-preview|The `api-version` query parameter that the [translator](#anthropic-messages-to-chat-completions-translator) sends to DIAL Core on its legacy `/openaiChatCompletions/legacy` endpoint|
 |COMPATIBILITY_MAPPING|{}|**Deprecated** in favour of [compatibility configuration in DIAL Core config](#compatibility-configuration-in-dial-core-config). A JSON dictionary that maps VertexAI deployments that **aren't supported** by the Adapter to the VertexAI deployments that **are supported** by the Adapter _(see the [Supported models](#supported-models)_ section). Find more details in the [compatibility mode](#compatibility-configuration-in-adapter) section.|
 |CLAUDE_DEFAULT_MAX_TOKENS|1536|The default value of `max_tokens` chat completion parameter if it is not provided in the request.<br>**:warning: Using the variable is discouraged**.<br>Consider configuring the default in the DIAL Core Config instead as demonstrated in the [example below](#default-max_tokens-for-claude-models).|
@@ -733,6 +737,53 @@ The caller must give up on an idle connection *before* the adapter closes it. On
 The default of 70 already covers an unmodified DIAL Core, so change it only if you have changed `client.keepAliveTimeout`.
 
 Note that uvicorn's own default of 5 seconds is **not** safe here. The adapter would close idle connections long before Core expires them; Core would eventually hand a request to a connection the adapter had already closed; and that request — written into a half-closed socket and never read — would fail with `Connection was closed`. The 10 second margin keeps Core the side that always closes first, which removes the race.
+
+### GCP labels
+
+`GCP_LABELS` declares the [custom metadata labels](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls) to pass on with the requests to Vertex AI. Setting it enables the feature; unsetting it disables it.
+
+```ini
+GCP_LABELS={"application":"Vertex.modelId","project":"UserInfo.project","employee":"UserInfo.userClaims.email"}
+```
+
+The variable is a JSON dictionary of `<label key>: <value source>` entries. The **key** is the name the label is passed to GCP under. The **value source** names where the value comes from:
+
+|Value source|Provides|
+|---|---|
+|`Vertex.modelId`|The requested model|
+|`UserInfo.<path>`|A field of the DIAL `GET /v1/user/info` response|
+
+Entries whose value source is unknown (`Nope.project`, `Vertex.region`, or an unprefixed `project`) are skipped with a warning.
+
+The labels apply to the chat completion requests to the Gemini, Veo, Claude and Mistral models, and to the [Anthropic API passthrough](#anthropic-api-passthrough). They aren't supported for the Imagen and embedding models.
+
+The labels are only applied when the model is accessed via Google Cloud credentials. They are ignored for the Platform API key and Azure Foundry upstreams.
+
+Failing to retrieve a label never fails the request: the failure is logged as a warning and the label is ignored, while the remaining labels are still passed.
+
+The adapter fits the labels to the GCP [constraints for labels](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/multimodal/add-labels-to-api-calls), logging every adjustment it makes.
+
+#### The Vertex source
+
+`Vertex.modelId` holds the deployment id the request was addressed to, as it appears in the request path. For a deployment mapped to a compatible model id, this is the requested id, not the model it was mapped to.
+
+For the Anthropic API passthrough, it's the `model` field of the request body.
+
+#### The DIAL UserInfo source
+
+The `UserInfo.<path>` value source takes the value at `<path>` from the JSON response to the DIAL `GET /v1/user/info` [request](https://dialx.ai/dial_api#operation/getUserInfo) for the user making the request. It requires the `DIAL_URL` variable to be set.
+
+`<path>` is a dot-separated path into that JSON response, which has the following fields:
+
+|Field|Type|Description|
+|---|---|---|
+|`roles`|array of strings|User roles, addressable by list index, e.g. `UserInfo.roles.0`|
+|`project`|string or null|User project|
+|`userClaims`|object or null|User claims, addressable by nested paths, e.g. `UserInfo.userClaims.email`|
+
+Paths use object keys and integer list indices, for example `UserInfo.userClaims.access.0`. Unresolvable paths are skipped with a warning.
+
+String values are used as-is. All other values are JSON-serialized, e.g. numbers, booleans, `null`, objects and arrays.
 
 ### Logging
 

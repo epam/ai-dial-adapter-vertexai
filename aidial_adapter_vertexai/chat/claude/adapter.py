@@ -48,6 +48,7 @@ from aidial_adapter_vertexai.dial_api.token_usage import TokenUsage
 from aidial_adapter_vertexai.upstream_config import UpstreamConfig
 from aidial_adapter_vertexai.utils.adapter_deployment import AdapterDeployment
 from aidial_adapter_vertexai.utils.env import get_env_int
+from aidial_adapter_vertexai.utils.gcp_labels import to_labels_header
 
 _CLAUDE_DEFAULT_MAX_TOKENS = get_env_int("CLAUDE_DEFAULT_MAX_TOKENS", 1536)
 
@@ -160,6 +161,7 @@ class ClaudeChatCompletionAdapter(ChatCompletionAdapter[ClaudePrompt]):
         file_storage: FileStorage | None,
         deployment: AdapterDeployment[ClaudeDeployment],
         config: UpstreamConfig,
+        labels: dict[str, str],
     ) -> ClaudeChatCompletionAdapter:
         if file_storage is not None:
             storage = AnthropicFileStorage(
@@ -170,6 +172,9 @@ class ClaudeChatCompletionAdapter(ChatCompletionAdapter[ClaudePrompt]):
             storage = None
 
         client = await config.get_anthropic_client()
+
+        if headers := to_labels_header(labels):
+            client = client.with_options(default_headers=headers)
         claude_adapter = await anthropic_create_adapter(
             deployment=deployment.upstream_deployment_id,
             storage=storage,

@@ -46,16 +46,19 @@ class VeoChatCompletionAdapter(ChatCompletionAdapter[VeoPrompt]):
     file_storage: FileStorage | None
     client: GenAIClient
     deployment: AdapterDeployment[VeoDeployment]
+    labels: dict[str, str]
 
     def __init__(
         self,
         file_storage: FileStorage | None,
         client: GenAIClient,
         deployment: AdapterDeployment[VeoDeployment],
+        labels: dict[str, str],
     ):
         self.file_storage = file_storage
         self.client = client
         self.deployment = deployment
+        self.labels = labels
 
     @property
     def model_id(self) -> str:
@@ -87,7 +90,7 @@ class VeoChatCompletionAdapter(ChatCompletionAdapter[VeoPrompt]):
         self, params: ModelParameters, consumer: Consumer, prompt: VeoPrompt
     ) -> None:
         configuration = params.parse_configuration(await self.configuration())
-        config = _prepare_generation_config(params, configuration)
+        config = _prepare_generation_config(params, configuration, self.labels)
 
         if log.isEnabledFor(DEBUG):
             msg = json_dumps_short(
@@ -184,15 +187,19 @@ class VeoChatCompletionAdapter(ChatCompletionAdapter[VeoPrompt]):
         file_storage: FileStorage | None,
         deployment: AdapterDeployment[VeoDeployment],
         config: UpstreamConfig,
+        labels: dict[str, str],
     ) -> "VeoChatCompletionAdapter":
         client = await config.get_genai_client()
-        return cls(file_storage, client, deployment)
+        return cls(file_storage, client, deployment, labels)
 
 
 def _prepare_generation_config(
-    params: ModelParameters, config: VeoConfig | None
+    params: ModelParameters, config: VeoConfig | None, labels: dict[str, str]
 ) -> GenerateVideosConfigDict:
-    return (config or VeoConfig()).to_config_dict(params.seed)
+    ret = (config or VeoConfig()).to_config_dict(params.seed)
+    if labels:
+        ret["labels"] = labels
+    return ret
 
 
 class GeneratedVideo(BaseModel):
