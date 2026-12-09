@@ -36,6 +36,7 @@ def create_genai_generation_config(
     image_config: ImageConfigDict | None,
     safety_settings: list[SafetySettingDict] | None,
     headers: dict[str, str] | None = None,
+    labels: dict[str, str] | None = None,
 ) -> GenAIGenerationConfig:
     validate_n_parameter(params)
 
@@ -68,6 +69,7 @@ def create_genai_generation_config(
         image_config=image_config,
         safety_settings=safety_settings,
         http_options=to_genai_http_options(headers),
+        labels=labels or None,
     )
 
 

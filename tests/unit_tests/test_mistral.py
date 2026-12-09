@@ -153,16 +153,19 @@ class _FakeMistralChat:
     ):
         self.complete_response = complete_response
         self.stream_chunks = stream_chunks or []
+        self.calls: list[dict[str, Any]] = []
 
     async def complete_async(self, **kwargs):
+        self.calls.append(kwargs)
         return self.complete_response
 
     async def stream_async(self, **kwargs):
+        self.calls.append(kwargs)
         return _FakeStreamContext(self.stream_chunks)
 
 
 def _make_adapter(
-    *, chat_client: _FakeMistralChat
+    *, chat_client: _FakeMistralChat, labels: dict[str, str] | None = None
 ) -> MistralChatCompletionAdapter:
     return MistralChatCompletionAdapter(
         file_storage=None,
@@ -171,6 +174,7 @@ def _make_adapter(
             reference_deployment_id=ChatCompletionDeployment.MISTRAL_SMALL,
         ),
         client=cast(Any, SimpleNamespace(chat=chat_client)),
+        labels=labels or {},
     )
 
 
@@ -428,6 +432,36 @@ async def test_chat_non_stream_emits_content_tool_calls_finish_reason_and_usage(
     assert _extract_tool_calls(response_obj) == [
         ("AbC123xY9", "search", '{"q":"python"}')
     ]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("labels", "http_headers"),
+    [
+        ({}, None),
+        (
+            {"project": "acme"},
+            {"X-Vertex-AI-Labels": "eyJwcm9qZWN0IjogImFjbWUifQ=="},
+        ),
+    ],
+)
+async def test_chat_passes_the_labels_header(
+    stream: bool, labels: dict[str, str], http_headers: dict | None
+):
+    chat_client = _FakeMistralChat(
+        complete_response=SimpleNamespace(usage=None, choices=[])
+    )
+    adapter = _make_adapter(chat_client=chat_client, labels=labels)
+    consumer, _ = _make_consumer_response()
+
+    with consumer:
+        await adapter.chat(
+            params=_make_model_params(stream=stream),
+            consumer=consumer,
+            prompt=_make_prompt(tools_enabled=False),
+        )
+
+    assert chat_client.calls[0]["http_headers"] == http_headers
 
 
 async def test_chat_stream_emits_streamed_tool_calls_once_and_sets_usage():
