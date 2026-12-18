@@ -1,0 +1,12 @@
+# TEMPORARY: fixed packages are listed in Alpine secdb but not yet published to the v3.25 repo.
+# The Dockerfile already runs `apk upgrade` on these packages, so remove each entry once
+# the fixed version is available: https://pkgs.alpinelinux.org/packages?branch=v3.25
+
+# busybox, busybox-binsh, ssl_client (fixed in 1.38.0-r13)
+CVE-2026-124747 exp:2027-01-31
+CVE-2026-38753 exp:2027-01-31
+CVE-2026-38755 exp:2027-01-31
+CVE-2025-60876 exp:2027-01-31
+
+# sqlite-libs (fixed in 3.54.1-r1)
+CVE-2026-119586 exp:2027-01-31
