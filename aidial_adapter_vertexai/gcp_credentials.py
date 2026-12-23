@@ -9,6 +9,8 @@ SDKs always find it valid.
 
 import asyncio
 import datetime
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import google.auth
@@ -24,8 +26,14 @@ _SCOPES = ["https://www.googleapis.com/auth/cloud-platform"]
 # How long before the expiry to refresh the token. The SDKs refresh it
 # themselves only 3 min 45 s before the expiry.
 REFRESH_LEAD = datetime.timedelta(minutes=15)
+# Used when the refreshed token has less than REFRESH_LEAD left, e.g. the GCE
+# metadata server hands out its cached token until shortly before the expiry.
+# Just ahead of the SDKs' own refresh.
+_LATE_REFRESH_LEAD = datetime.timedelta(minutes=4)
 _MIN_REFRESH_DELAY = datetime.timedelta(seconds=30)
 _RETRY_DELAYS = (10.0, 20.0, 40.0, 60.0)
+
+_Refresh = Callable[[Request], None]
 
 
 @dataclass
@@ -46,21 +54,45 @@ def _load_credentials() -> Credentials:
     return creds
 
 
-async def _refresh(creds: Credentials) -> None:
-    await asyncio.to_thread(creds.refresh, Request())
+async def _refresh(refresh: _Refresh) -> None:
+    await asyncio.to_thread(refresh, Request())
+
+
+def _make_refresh_single_flight(creds: Credentials) -> _Refresh:
+    refresh = creds.refresh
+    lock = threading.Lock()
+
+    def forced_refresh(request: Request) -> None:
+        with lock:
+            refresh(request)
+
+    def sdk_refresh(request: Request) -> None:
+        with lock:
+            if not creds.valid:
+                refresh(request)
+
+    creds.refresh = sdk_refresh
+    return forced_refresh
 
 
 def _next_refresh_delay(creds: Credentials) -> float:
-    assert creds.expiry is not None
-    delay = creds.expiry - REFRESH_LEAD - _utcnow()
+    if creds.expiry is None:
+        return REFRESH_LEAD.total_seconds()
+
+    remaining = creds.expiry - _utcnow()
+    delay = remaining - REFRESH_LEAD
+
+    if delay <= datetime.timedelta(0):
+        delay = remaining - _LATE_REFRESH_LEAD
+
     return max(delay, _MIN_REFRESH_DELAY).total_seconds()
 
 
-async def _refresh_with_retries(creds: Credentials) -> None:
+async def _refresh_with_retries(creds: Credentials, refresh: _Refresh) -> None:
     attempt = 0
     while True:
         try:
-            await _refresh(creds)
+            await _refresh(refresh)
             log.debug(f"Refreshed GCP credentials, expiry: {creds.expiry}")
             return
         except Exception as e:
@@ -76,10 +108,16 @@ async def _refresh_with_retries(creds: Credentials) -> None:
             attempt += 1
 
 
-async def _refresh_periodically(creds: Credentials) -> None:
+async def _refresh_periodically(creds: Credentials, refresh: _Refresh) -> None:
     while True:
-        await asyncio.sleep(_next_refresh_delay(creds))
-        await _refresh_with_retries(creds)
+        try:
+            await asyncio.sleep(_next_refresh_delay(creds))
+            await _refresh_with_retries(creds, refresh)
+        except Exception:
+            # Keep the refresher alive: without it, the SDKs refresh the token
+            # in the request path.
+            log.exception("GCP credentials refresher failed")
+            await asyncio.sleep(_RETRY_DELAYS[-1])
 
 
 async def _stop_refresher(shared: _SharedCredentials) -> None:
@@ -90,10 +128,13 @@ async def _stop_refresher(shared: _SharedCredentials) -> None:
 @cache(_stop_refresher)
 async def _get_shared_credentials() -> _SharedCredentials:
     creds = await asyncio.to_thread(_load_credentials)
+    refresh = _make_refresh_single_flight(creds)
+
     if not creds.valid:
-        await _refresh(creds)
+        await _refresh(refresh)
+
     refresher = (
-        asyncio.create_task(_refresh_periodically(creds))
+        asyncio.create_task(_refresh_periodically(creds, refresh))
         if creds.expiry is not None
         else None
     )
