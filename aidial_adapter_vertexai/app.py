@@ -25,6 +25,7 @@ from aidial_adapter_vertexai.dial_api.response import (
     ModelsResponse,
 )
 from aidial_adapter_vertexai.embeddings import VertexAIEmbeddings
+from aidial_adapter_vertexai.gcp_credentials import close_gcp_credentials
 from aidial_adapter_vertexai.utils.adapter_deployments import (
     get_static_deployments,
 )
@@ -40,6 +41,7 @@ async def lifespan(_: DIALApp):
     await get_genai_client.clear()
     await get_anthropic_vertex_client.clear()
     await get_mistral_gcp_client.clear()
+    await close_gcp_credentials()
     await get_dial_client_pool.clear()
     await close_azure_credential()
 
