@@ -281,6 +281,7 @@ class GeminiGenAIChatCompletionAdapter(
             safety_settings=safety_settings,
             headers=self.headers,
             labels=self.labels,
+            vertexai=self.client.vertexai,
         )
 
     def _get_token_count_config(
@@ -361,6 +362,8 @@ class GeminiGenAIChatCompletionAdapter(
                                 state.set_image_thought_signature(
                                     image.data, signature
                                 )
+                            elif part.tool_call or part.tool_response:
+                                pass
                             else:
                                 state.set_thought_signature(signature)
 

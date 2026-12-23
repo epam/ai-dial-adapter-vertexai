@@ -1,6 +1,7 @@
 import json
 from collections.abc import Callable
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -13,14 +14,25 @@ from aidial_sdk.chat_completion.request import (
     Tool,
 )
 from google.genai.client import Client as GenAIClient
+from google.genai.types import Candidate as GenAICandidate
+from google.genai.types import Content as GenAIContent
+from google.genai.types import FunctionCall as GenAIFunctionCall
+from google.genai.types import (
+    GenerateContentResponse as GenAIGenerateContentResponse,
+)
 from google.genai.types import HttpOptions
+from google.genai.types import Part as GenAIPart
+from google.genai.types import ToolCall as GenAIToolCall
+from google.genai.types import ToolResponse as GenAIToolResponse
 from google.oauth2.credentials import Credentials
 
+from aidial_adapter_vertexai.chat.consumer import Consumer
 from aidial_adapter_vertexai.chat.errors import UserError
 from aidial_adapter_vertexai.chat.gemini.adapter import (
     GeminiGenAIChatCompletionAdapter,
 )
 from aidial_adapter_vertexai.chat.gemini.prompt.base import GeminiPromptGenAI
+from aidial_adapter_vertexai.chat.gemini.state import MessageState
 from aidial_adapter_vertexai.chat.static_tools import StaticToolsConfig
 from aidial_adapter_vertexai.chat.tools import ToolsConfig
 from aidial_adapter_vertexai.deployments import ChatCompletionDeployment
@@ -191,6 +203,86 @@ async def test_tools_sent_to_generate_content(
 
     [body] = transport.bodies
     assert _sent_tools(body) == sorted(expected_tools, key=json.dumps)
+
+
+@_TOOLS_CASES
+@pytest.mark.parametrize(
+    ("make_client", "vertexai"),
+    [(_gemini_api_client, False), (_vertex_ai_client, True)],
+    ids=["gemini_api", "vertex_ai"],
+)
+async def test_server_side_tool_invocations_flag(
+    make_client: Callable[[_SpyTransport], GenAIClient],
+    vertexai: bool,
+    function_names: list[str],
+    static_names: list[str],
+    expected_tools: list[dict[str, Any]],
+):
+    transport = _SpyTransport()
+    adapter, prompt = await _parse(
+        make_client(transport), function_names, static_names
+    )
+
+    async for _ in adapter.send_message_async(ModelParameters(), prompt):
+        pass
+
+    [body] = transport.bodies
+    # Gemini API requires the flag to combine built-in tools with function calling,
+    # Vertex AI doesn't support it.
+    expected = not vertexai and bool(function_names) and bool(static_names)
+    flag = body.get("toolConfig", {}).get("includeServerSideToolInvocations")
+    assert bool(flag) == expected
+
+
+async def test_server_side_tool_signatures_are_not_saved_in_state():
+    adapter, _ = await _parse(
+        _gemini_api_client(_SpyTransport()), ["weather"], ["google_search"]
+    )
+    response = GenAIGenerateContentResponse(
+        candidates=[
+            GenAICandidate(
+                content=GenAIContent(
+                    role="model",
+                    parts=[
+                        GenAIPart(
+                            tool_call=GenAIToolCall(id="1"),
+                            thought_signature=b"tool_call",
+                        ),
+                        GenAIPart(
+                            tool_response=GenAIToolResponse(id="1"),
+                            thought_signature=b"tool_response",
+                        ),
+                        GenAIPart(
+                            function_call=GenAIFunctionCall(
+                                name="weather", args={}
+                            ),
+                            thought_signature=b"function_call",
+                        ),
+                    ],
+                )
+            )
+        ]
+    )
+
+    async def generator():
+        yield response
+
+    consumer = AsyncMock(spec=Consumer)
+    request = ChatCompletionRequest(
+        messages=[],
+        tools=[Tool(type="function", function=Function(name="weather"))],
+    )
+    async for _ in adapter.process_chunks(
+        consumer, ToolsConfig.from_request(request), generator
+    ):
+        pass
+
+    [state] = consumer.set_state.call_args.args
+    content = MessageState.model_validate(state).gemini_message_content
+    assert content is not None
+    assert [part.thought_signature for part in content.parts or []] == [
+        b"function_call"
+    ]
 
 
 # The Gemini API doesn't support tools in count_tokens
