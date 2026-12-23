@@ -35,6 +35,7 @@ def create_genai_generation_config(
     thinking_config: ThinkingConfigDict | None,
     image_config: ImageConfigDict | None,
     safety_settings: list[SafetySettingDict] | None,
+    vertexai: bool,
     headers: dict[str, str] | None = None,
     labels: dict[str, str] | None = None,
 ) -> GenAIGenerationConfig:
@@ -51,6 +52,11 @@ def create_genai_generation_config(
         response_modalities = ["TEXT", "IMAGE"]
 
     tool_config = tools.to_gemini_genai_tool_config()
+
+    # Gemini Developer API rejects built-in tools combined with function calling
+    # unless this flag is set. Vertex AI doesn't support the flag.
+    if not vertexai and tool_config and not static_tools.is_empty():
+        tool_config["include_server_side_tool_invocations"] = True
 
     return GenAIGenerationConfig(
         system_instruction=config.get("system_instruction"),
