@@ -18,6 +18,17 @@ def configure_unit_tests(monkeypatch, request):
         monkeypatch.setenv("GCP_DEFAULT_REGION", "us-central1")
         monkeypatch.setenv("GCP_PROJECT_ID", "test-project-id")
 
+        from google.oauth2.credentials import Credentials
+
+        from aidial_adapter_vertexai import gcp_credentials
+
+        # The clients load the shared GCP credentials on creation
+        monkeypatch.setattr(
+            gcp_credentials,
+            "_load_credentials",
+            lambda: Credentials(token="test-token"),  # noqa: S106
+        )
+
 
 @pytest.fixture()
 async def test_http_client() -> AsyncGenerator[httpx.AsyncClient, None]:

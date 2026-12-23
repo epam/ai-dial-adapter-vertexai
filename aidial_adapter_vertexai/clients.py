@@ -8,7 +8,7 @@ from google.genai.client import Client as GenAIClient
 from google.genai.types import HttpOptions, HttpRetryOptions
 from mistralai.gcp.client import MistralGCP
 
-from aidial_adapter_vertexai.aws_credentials import maybe_make_aws_credentials
+from aidial_adapter_vertexai.gcp_credentials import get_gcp_credentials
 from aidial_adapter_vertexai.utils.azure_auth import get_azure_access_token
 from aidial_adapter_vertexai.utils.cache import cache
 from aidial_adapter_vertexai.utils.constants import (
@@ -63,12 +63,11 @@ async def get_genai_client(project: str, location: str) -> GenAIClient:
             attempts=1 + GOOGLE_GENAI_MAX_RETRY_ATTEMPTS
         ),
     )
-    creds = maybe_make_aws_credentials()
     return GenAIClient(
         vertexai=True,
         project=project,
         location=location,
-        credentials=creds,
+        credentials=await get_gcp_credentials(),
         http_options=opts,
     )
 
@@ -81,13 +80,14 @@ async def _close_anthropic_client(client: AsyncAnthropicVertex) -> None:
 async def get_anthropic_vertex_client(
     project: str, region: str
 ) -> AsyncAnthropicVertex:
-    creds = maybe_make_aws_credentials()
+    # The copies made by with_options() inherit these credentials;
+    # left unset, every copy would load and refresh its own.
     return AsyncAnthropicVertex(
         project_id=project,
         region=region,
         http_client=await get_httpx_client(),
         max_retries=ANTHROPIC_MAX_RETRY_ATTEMPTS,
-        credentials=creds,
+        credentials=await get_gcp_credentials(),
     )
 
 
@@ -132,11 +132,17 @@ async def _close_mistral_gcp_client(client: MistralGCP):
 
 @cache(_close_mistral_gcp_client)
 async def get_mistral_gcp_client(project_id: str, region: str) -> MistralGCP:
-    return MistralGCP(
+    # MistralGCP takes no credentials: an empty access token skips loading
+    # its own ones (blocking, on the event loop) and lets it fall back on
+    # the shared ones set below.
+    client = MistralGCP(
         project_id=project_id,
         region=region,
+        access_token="",
         async_client=await get_httpx_client(),
     )
+    client._credentials = await get_gcp_credentials()
+    return client
 
 
 async def _close_dial_client_pool(pool: AsyncDialClientPool) -> None:
