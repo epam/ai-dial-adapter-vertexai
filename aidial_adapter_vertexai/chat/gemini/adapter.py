@@ -363,6 +363,8 @@ class GeminiGenAIChatCompletionAdapter(
                                     image.data, signature
                                 )
                             elif part.tool_call or part.tool_response:
+                                # Server-side tool parts (Gemini API) aren't kept in history,
+                                # and their signatures are rejected when attached to a function call.
                                 pass
                             else:
                                 state.set_thought_signature(signature)
