@@ -90,9 +90,9 @@ class MessageState(_StateModel):
         for part in content.parts or []:
             if part.function_call:
                 part.thought_signature = b"skip_thought_signature_validator"
-                log.warning(
-                    "Cannot find thought_signature for a function call block. "
-                    "Defaulting to a fake thought_signature."
+                log.debug(
+                    "thought_signature is missing for function call "
+                    f"{part.function_call.name!r}, using a placeholder"
                 )
                 return
 
