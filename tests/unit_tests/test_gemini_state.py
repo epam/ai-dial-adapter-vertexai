@@ -1,9 +1,14 @@
+import logging
+
+import pytest
 from google.genai.types import Content as GenAIContent
 from google.genai.types import Part as GenAIPart
 
 from aidial_adapter_vertexai.chat.gemini.state import MessageState
 
 _SIGNATURE = b"signature"
+_IMAGE = b"image"
+_IMAGE_SIGNATURE = b"image_signature"
 
 
 def _content(*parts: GenAIPart) -> GenAIContent:
@@ -61,6 +66,65 @@ def test_validation_is_disabled_when_signature_is_missing():
     ]
 
 
+_WARNING = "Cannot find thought_signature for a function call block"
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING and _WARNING in record.getMessage()
+    ]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        MessageState(),
+        # State of a message produced by a foreign application
+        MessageState.model_validate({"foreign": "state"}),
+        MessageState.model_validate({}),
+    ],
+)
+def test_no_warning_for_empty_state(
+    state: MessageState, caplog: pytest.LogCaptureFixture
+):
+    content = _content(_function_call("first"))
+    with caplog.at_level(logging.WARNING):
+        state.update_content(content)
+
+    parts = content.parts or []
+    assert parts[0].thought_signature == b"skip_thought_signature_validator"
+    assert _warnings(caplog) == []
+
+
+def test_warning_for_non_empty_state_without_signature(
+    caplog: pytest.LogCaptureFixture,
+):
+    state = MessageState()
+    state.set_image_thought_signature(_IMAGE, _IMAGE_SIGNATURE)
+
+    content = _content(_function_call("first"))
+    with caplog.at_level(logging.WARNING):
+        state.update_content(content)
+
+    parts = content.parts or []
+    assert parts[0].thought_signature == b"skip_thought_signature_validator"
+    assert len(_warnings(caplog)) == 1
+
+
+def test_is_empty():
+    assert MessageState().is_empty()
+
+    with_signature = MessageState()
+    with_signature.set_thought_signature(_SIGNATURE)
+    assert not with_signature.is_empty()
+
+    with_image = MessageState()
+    with_image.set_image_thought_signature(_IMAGE, _IMAGE_SIGNATURE)
+    assert not with_image.is_empty()
+
+
 def test_empty_content_is_left_intact():
     state = MessageState()
     state.set_thought_signature(_SIGNATURE)
@@ -69,10 +133,6 @@ def test_empty_content_is_left_intact():
     state.update_content(content)
 
     assert content.parts == []
-
-
-_IMAGE = b"image"
-_IMAGE_SIGNATURE = b"image_signature"
 
 
 def _image(data: bytes = _IMAGE) -> GenAIPart:
