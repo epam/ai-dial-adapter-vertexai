@@ -86,14 +86,23 @@ class MessageState(_StateModel):
             )
         return parts[0].thought_signature
 
+    def is_empty(self) -> bool:
+        return (
+            not self.gemini_message_content
+            and not self.image_thought_signatures
+        )
+
     def _disable_thought_signature_validation(self, content: GenAIContent):
         for part in content.parts or []:
             if part.function_call:
                 part.thought_signature = b"skip_thought_signature_validator"
-                log.warning(
-                    "Cannot find thought_signature for a function call block. "
-                    "Defaulting to a fake thought_signature."
-                )
+                # An empty state means the message was not produced by this adapter
+                # (e.g., it comes from another application), so the missing signature is expected.
+                if not self.is_empty():
+                    log.warning(
+                        "Cannot find thought_signature for a function call block. "
+                        "Defaulting to a fake thought_signature."
+                    )
                 return
 
     def _set_thought_signature(
